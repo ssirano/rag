@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>한글 RAG 챗봇</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Malgun Gothic', sans-serif; background: #f0f2f5; min-height: 100vh; }
+        .container { max-width: 900px; margin: 0 auto; padding: 20px; }
+        h1 { margin-bottom: 20px; color: #1a1a2e; font-size: 1.6rem; }
+
+        .upload-section {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+            margin-bottom: 20px;
+        }
+        .upload-section h3 { margin-bottom: 12px; color: #333; }
+        .upload-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+        input[type="file"] { flex: 1; padding: 8px; border: 1px solid #ddd; border-radius: 6px; }
+        button {
+            padding: 10px 22px;
+            background: #4361ee;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 0.95rem;
+            transition: background 0.2s;
+        }
+        button:hover { background: #3a52d4; }
+        button:disabled { background: #aaa; cursor: default; }
+        #uploadStatus { margin-top: 10px; font-size: 0.9rem; color: #555; }
+        .status-ok { color: #2e7d32; font-weight: bold; }
+        .status-err { color: #c62828; font-weight: bold; }
+
+        .chat-section {
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+            display: none;
+            overflow: hidden;
+        }
+        .chat-header {
+            background: #4361ee;
+            color: white;
+            padding: 14px 20px;
+            font-weight: bold;
+        }
+        .messages {
+            height: 420px;
+            overflow-y: auto;
+            padding: 15px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .message { max-width: 85%; padding: 10px 14px; border-radius: 10px; line-height: 1.55; word-break: break-word; }
+        .user { align-self: flex-end; background: #4361ee; color: white; border-bottom-right-radius: 3px; }
+        .bot { align-self: flex-start; background: #f1f3f5; color: #222; border-bottom-left-radius: 3px; }
+        .bot.error { background: #fdecea; color: #c62828; }
+
+        .context-toggle {
+            font-size: 0.78rem;
+            color: #4361ee;
+            cursor: pointer;
+            margin-top: 6px;
+            text-decoration: underline;
+            display: inline-block;
+        }
+        .context-box {
+            display: none;
+            margin-top: 8px;
+            padding: 10px;
+            background: #fff;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-size: 0.78rem;
+            color: #444;
+            white-space: pre-wrap;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+
+        .input-area { padding: 15px; border-top: 1px solid #eee; display: flex; gap: 10px; }
+        input[type="text"] {
+            flex: 1;
+            padding: 10px 14px;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-size: 0.95rem;
+        }
+        input[type="text"]:focus { outline: none; border-color: #4361ee; }
+
+        .thinking { align-self: flex-start; color: #888; font-style: italic; font-size: 0.9rem; }
+
+        .chunk-info { font-size: 0.75rem; color: #888; margin-top: 4px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>한글 RAG 챗봇</h1>
+
+        <div class="upload-section">
+            <h3>문서 업로드 (TXT, PDF)</h3>
+            <div class="upload-row">
+                <input type="file" id="fileInput" accept=".txt,.pdf">
+                <button onclick="uploadFile()" id="uploadBtn">업로드</button>
+            </div>
+            <p id="uploadStatus"></p>
+        </div>
+
+        <div class="chat-section" id="chatSection">
+            <div class="chat-header">질문하기</div>
+            <div class="messages" id="messages"></div>
+            <div class="input-area">
+                <input type="text" id="questionInput" placeholder="예: 조조가 누구인지 설명해 주세요">
+                <button onclick="sendQuestion()" id="sendBtn">전송</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        async function uploadFile() {
+            const fileInput = document.getElementById('fileInput');
+            const file = fileInput.files[0];
+
+            if (!file) { alert('파일을 선택하세요'); return; }
+
+            const btn = document.getElementById('uploadBtn');
+            btn.disabled = true;
+            btn.textContent = '처리 중...';
+            document.getElementById('uploadStatus').textContent = '파일 분석 중입니다. 잠시 기다려 주세요...';
+            document.getElementById('uploadStatus').className = '';
+
+            const formData = new FormData();
+            formData.append('file', file);
+
+            try {
+                const response = await fetch('/upload', { method: 'POST', body: formData });
+                const result = await response.json();
+
+                if (response.ok) {
+                    document.getElementById('uploadStatus').textContent = '✓ ' + result.message;
+                    document.getElementById('uploadStatus').className = 'status-ok';
+                    document.getElementById('chatSection').style.display = 'block';
+                } else {
+                    document.getElementById('uploadStatus').textContent = '오류: ' + result.error;
+                    document.getElementById('uploadStatus').className = 'status-err';
+                }
+            } catch (e) {
+                document.getElementById('uploadStatus').textContent = '오류: 서버에 연결할 수 없습니다';
+                document.getElementById('uploadStatus').className = 'status-err';
+            }
+
+            btn.disabled = false;
+            btn.textContent = '업로드';
+        }
+
+        async function sendQuestion() {
+            const input = document.getElementById('questionInput');
+            const question = input.value.trim();
+            if (!question) return;
+
+            addMessage(question, 'user');
+            input.value = '';
+
+            const sendBtn = document.getElementById('sendBtn');
+            sendBtn.disabled = true;
+
+            const thinkingEl = addThinking();
+
+            try {
+                const response = await fetch('/query', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ question })
+                });
+
+                const result = await response.json();
+                thinkingEl.remove();
+
+                if (response.ok) {
+                    addBotMessage(result.answer, result.context, result.chunk_indices);
+                } else {
+                    addMessage('오류: ' + result.error, 'bot error');
+                }
+            } catch (e) {
+                thinkingEl.remove();
+                addMessage('오류: 서버에 연결할 수 없습니다', 'bot error');
+            }
+
+            sendBtn.disabled = false;
+        }
+
+        function addMessage(text, type) {
+            const messages = document.getElementById('messages');
+            const div = document.createElement('div');
+            div.className = `message ${type}`;
+            div.textContent = text;
+            messages.appendChild(div);
+            messages.scrollTop = messages.scrollHeight;
+            return div;
+        }
+
+        function addThinking() {
+            const messages = document.getElementById('messages');
+            const div = document.createElement('div');
+            div.className = 'thinking';
+            div.textContent = '답변 생성 중...';
+            messages.appendChild(div);
+            messages.scrollTop = messages.scrollHeight;
+            return div;
+        }
+
+        function addBotMessage(answer, context, chunkIndices) {
+            const messages = document.getElementById('messages');
+            const wrapper = document.createElement('div');
+            wrapper.style.alignSelf = 'flex-start';
+            wrapper.style.maxWidth = '85%';
+
+            const msgDiv = document.createElement('div');
+            msgDiv.className = 'message bot';
+            msgDiv.textContent = answer;
+
+            const chunkInfo = document.createElement('div');
+            chunkInfo.className = 'chunk-info';
+            chunkInfo.textContent = `참조 청크: [${(chunkIndices || []).join(', ')}]`;
+
+            const toggle = document.createElement('span');
+            toggle.className = 'context-toggle';
+            toggle.textContent = '▶ 참조 문서 보기';
+
+            const contextBox = document.createElement('div');
+            contextBox.className = 'context-box';
+            contextBox.textContent = context || '';
+
+            toggle.addEventListener('click', () => {
+                const visible = contextBox.style.display === 'block';
+                contextBox.style.display = visible ? 'none' : 'block';
+                toggle.textContent = visible ? '▶ 참조 문서 보기' : '▼ 참조 문서 숨기기';
+            });
+
+            wrapper.appendChild(msgDiv);
+            wrapper.appendChild(chunkInfo);
+            wrapper.appendChild(toggle);
+            wrapper.appendChild(contextBox);
+            messages.appendChild(wrapper);
+            messages.scrollTop = messages.scrollHeight;
+        }
+
+        document.getElementById('questionInput').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') sendQuestion();
+        });
+    </script>
+</body>
+</html>
